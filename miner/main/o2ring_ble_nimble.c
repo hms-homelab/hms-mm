@@ -39,7 +39,8 @@
 #include "host/util/util.h"
 
 #include "cJSON.h"
-#include "mbedtls/aes.h"
+/* PSA Crypto: ESP-IDF 6 ships Mbed TLS 4, where mbedtls_aes_* is private. */
+#include "psa/crypto.h"
 
 #include "oxyii_proto.h"
 
@@ -162,8 +163,8 @@ static oxyii_info_t      s_oxy_info;
 /* Set when the ring answered auth with a session key: every payload after it
  * is AES-128-ECB (oxyii_proto.h). Per connection, like s_oxy_session. */
 static bool                s_oxy_encrypted;
-static mbedtls_aes_context s_oxy_aes_enc;
-static mbedtls_aes_context s_oxy_aes_dec;
+/* The session key, imported into PSA for AES-ECB both ways; 0 = none yet. */
+static psa_key_id_t        s_oxy_key;
 
 /* Notification flatten buffer (host callback context). */
 #define NOTIFY_FLAT_BUF_SIZE 1024
@@ -438,14 +439,23 @@ static esp_err_t send_and_wait(uint8_t cmd, uint16_t block,
 
 /* ── OxyII (O2Ring-S) requests, SDD-001 ── */
 
+/* One block each way. The input is copied first: oxyii_proto may hand the same
+ * buffer as in and out, and ESP-IDF builds PSA with
+ * MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS, which does not allow them to overlap. */
 static void oxy_aes_enc_block(void *ctx, const uint8_t in[16], uint8_t out[16])
 {
-    mbedtls_aes_crypt_ecb((mbedtls_aes_context *)ctx, MBEDTLS_AES_ENCRYPT, in, out);
+    uint8_t blk[16];
+    size_t olen = 0;
+    memcpy(blk, in, 16);
+    psa_cipher_encrypt(*(psa_key_id_t *)ctx, PSA_ALG_ECB_NO_PADDING, blk, 16, out, 16, &olen);
 }
 
 static void oxy_aes_dec_block(void *ctx, const uint8_t in[16], uint8_t out[16])
 {
-    mbedtls_aes_crypt_ecb((mbedtls_aes_context *)ctx, MBEDTLS_AES_DECRYPT, in, out);
+    uint8_t blk[16];
+    size_t olen = 0;
+    memcpy(blk, in, 16);
+    psa_cipher_decrypt(*(psa_key_id_t *)ctx, PSA_ALG_ECB_NO_PADDING, blk, 16, out, 16, &olen);
 }
 
 /* One frame, in as few writes as the negotiated MTU allows: with the 517 the
@@ -457,7 +467,7 @@ static esp_err_t oxy_send(uint8_t op, const uint8_t *payload, uint16_t len)
         return ESP_ERR_INVALID_STATE;
     uint8_t cipher[64];
     if (s_oxy_encrypted && len > 0 && op != OXYII_OP_AUTH) {
-        size_t clen = oxyii_encrypt(oxy_aes_enc_block, &s_oxy_aes_enc, payload, len,
+        size_t clen = oxyii_encrypt(oxy_aes_enc_block, &s_oxy_key, payload, len,
                                     cipher, sizeof(cipher));
         if (clen == 0) return ESP_ERR_INVALID_SIZE;
         payload = cipher;
@@ -504,7 +514,7 @@ static esp_err_t oxy_request(uint8_t op, const uint8_t *payload, uint16_t len,
 
     /* Decrypted here, in the caller's task, not in the host task that copied it. */
     if (s_oxy_encrypted && s_resp_len > 0 && oxyii_reply_encrypted(op)) {
-        int n = oxyii_decrypt(oxy_aes_dec_block, &s_oxy_aes_dec, s_resp_buf, s_resp_len);
+        int n = oxyii_decrypt(oxy_aes_dec_block, &s_oxy_key, s_resp_buf, s_resp_len);
         if (n < 0) {
             ESP_LOGW(TAG, "oxyii: reply to 0x%02x (%u bytes) did not decrypt",
                      op, (unsigned)s_resp_len);
@@ -525,12 +535,17 @@ static void oxy_take_auth_reply(void)
                  (unsigned)s_resp_len);
         return;
     }
-    mbedtls_aes_free(&s_oxy_aes_enc);
-    mbedtls_aes_free(&s_oxy_aes_dec);
-    mbedtls_aes_init(&s_oxy_aes_enc);
-    mbedtls_aes_init(&s_oxy_aes_dec);
-    if (mbedtls_aes_setkey_enc(&s_oxy_aes_enc, key, 128) != 0 ||
-        mbedtls_aes_setkey_dec(&s_oxy_aes_dec, key, 128) != 0) {
+    if (s_oxy_key) {
+        psa_destroy_key(s_oxy_key);
+        s_oxy_key = 0;
+    }
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&a, PSA_KEY_TYPE_AES);
+    psa_set_key_bits(&a, 128);
+    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_ENCRYPT | PSA_KEY_USAGE_DECRYPT);
+    psa_set_key_algorithm(&a, PSA_ALG_ECB_NO_PADDING);
+    if (psa_import_key(&a, key, OXYII_KEY_LEN, &s_oxy_key) != PSA_SUCCESS) {
+        s_oxy_key = 0;
         ESP_LOGE(TAG, "oxyii: session key rejected by AES setup");
         return;
     }

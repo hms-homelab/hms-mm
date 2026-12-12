@@ -2,9 +2,10 @@
 
 #include <string.h>
 
-#include "mbedtls/aes.h"
-#include "mbedtls/md.h"
-#include "mbedtls/sha256.h"
+/* PSA Crypto: ESP-IDF 6 ships Mbed TLS 4, where the mbedtls_aes_*,
+ * mbedtls_sha256_* and mbedtls_md_hmac() APIs are private. PSA is the public
+ * interface there, and it exists in Mbed TLS 3.6 too (the host test). */
+#include "psa/crypto.h"
 
 /* ── CRC-32, the zlib one (poly 0xEDB88320 reflected, init and xor 0xFFFFFFFF) ── */
 
@@ -132,13 +133,67 @@ bool as11_reasm_next(as11_reasm_t *r, uint16_t *type, const uint8_t **payload, s
 void as11_cipher_init(as11_cipher_t *c, const uint8_t master_key[32],
                       const uint8_t *nonce, size_t nonce_len)
 {
-    mbedtls_sha256_context sha;
-    mbedtls_sha256_init(&sha);
-    mbedtls_sha256_starts(&sha, 0);
-    mbedtls_sha256_update(&sha, master_key, 32);
-    mbedtls_sha256_update(&sha, nonce, nonce_len);
-    mbedtls_sha256_finish(&sha, c->key);
-    mbedtls_sha256_free(&sha);
+    psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
+    size_t n = 0;
+    if (psa_hash_setup(&op, PSA_ALG_SHA_256) != PSA_SUCCESS ||
+        psa_hash_update(&op, master_key, 32) != PSA_SUCCESS ||
+        psa_hash_update(&op, nonce, nonce_len) != PSA_SUCCESS ||
+        psa_hash_finish(&op, c->key, 32, &n) != PSA_SUCCESS)
+        psa_hash_abort(&op);
+}
+
+/* AES-256-CBC without padding, chained by hand over single-block ECB. ESP-IDF
+ * builds PSA with MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS, which does not allow a
+ * PSA call's input and output to overlap, and the encrypt below works in place;
+ * every PSA call here reads one scratch block and writes another. */
+static bool aes_key(const uint8_t key[32], psa_key_id_t *id)
+{
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&a, PSA_KEY_TYPE_AES);
+    psa_set_key_bits(&a, 256);
+    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_ENCRYPT | PSA_KEY_USAGE_DECRYPT);
+    psa_set_key_algorithm(&a, PSA_ALG_ECB_NO_PADDING);
+    return psa_import_key(&a, key, 32, id) == PSA_SUCCESS;
+}
+
+static bool cbc_encrypt(const uint8_t key[32], const uint8_t iv[16], uint8_t *buf, size_t len)
+{
+    psa_key_id_t id;
+    if (!aes_key(key, &id)) return false;
+    uint8_t chain[16], blk[16];
+    memcpy(chain, iv, 16);
+    bool ok = true;
+    for (size_t off = 0; off < len && ok; off += 16) {
+        for (int i = 0; i < 16; i++) blk[i] = buf[off + i] ^ chain[i];
+        size_t olen = 0;
+        ok = psa_cipher_encrypt(id, PSA_ALG_ECB_NO_PADDING, blk, 16, chain, 16, &olen) ==
+                 PSA_SUCCESS && olen == 16;
+        if (ok) memcpy(buf + off, chain, 16);
+    }
+    psa_destroy_key(id);
+    return ok;
+}
+
+static bool cbc_decrypt(const uint8_t key[32], const uint8_t iv[16], const uint8_t *in,
+                        uint8_t *out, size_t len)
+{
+    psa_key_id_t id;
+    if (!aes_key(key, &id)) return false;
+    uint8_t prev[16], cur[16], blk[16];
+    memcpy(prev, iv, 16);
+    bool ok = true;
+    for (size_t off = 0; off < len && ok; off += 16) {
+        memcpy(cur, in + off, 16);
+        size_t olen = 0;
+        ok = psa_cipher_decrypt(id, PSA_ALG_ECB_NO_PADDING, cur, 16, blk, 16, &olen) ==
+                 PSA_SUCCESS && olen == 16;
+        if (ok) {
+            for (int i = 0; i < 16; i++) out[off + i] = blk[i] ^ prev[i];
+            memcpy(prev, cur, 16);
+        }
+    }
+    psa_destroy_key(id);
+    return ok;
 }
 
 size_t as11_cipher_encrypt(const as11_cipher_t *c, const uint8_t iv[16],
@@ -154,14 +209,7 @@ size_t as11_cipher_encrypt(const as11_cipher_t *c, const uint8_t iv[16],
     memcpy(plain + 2, json, len);
     memcpy(out, iv, 16);
 
-    uint8_t ivc[16];
-    memcpy(ivc, iv, 16);
-    mbedtls_aes_context aes;
-    mbedtls_aes_init(&aes);
-    mbedtls_aes_setkey_enc(&aes, c->key, 256);
-    int rc = mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_ENCRYPT, padded, ivc, plain, plain);
-    mbedtls_aes_free(&aes);
-    return rc == 0 ? 16 + padded : 0;
+    return cbc_encrypt(c->key, iv, plain, padded) ? 16 + padded : 0;
 }
 
 size_t as11_cipher_decrypt(const as11_cipher_t *c, const uint8_t *payload, size_t plen,
@@ -170,14 +218,7 @@ size_t as11_cipher_decrypt(const as11_cipher_t *c, const uint8_t *payload, size_
     if (plen < 32 || (plen - 16) % 16 != 0) return 0;
     size_t ct = plen - 16;
     if (cap < ct + 1) return 0;
-    uint8_t ivc[16];
-    memcpy(ivc, payload, 16);
-    mbedtls_aes_context aes;
-    mbedtls_aes_init(&aes);
-    mbedtls_aes_setkey_dec(&aes, c->key, 256);
-    int rc = mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_DECRYPT, ct, ivc, payload + 16, out);
-    mbedtls_aes_free(&aes);
-    if (rc != 0) return 0;
+    if (!cbc_decrypt(c->key, payload, payload + 16, out, ct)) return 0;
     size_t ln = get_le16(out);
     if (ln + 2 > ct) return 0;
     memmove(out, out + 2, ln);
@@ -192,8 +233,18 @@ bool as11_challenge_response(const uint8_t master_key[32], const char *challenge
     size_t n;
     if (!as11_hex_decode(challenge_hex, ch, sizeof(ch), &n)) return false;
     uint8_t mac[32];
-    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    if (!md || mbedtls_md_hmac(md, master_key, 32, ch, n, mac) != 0) return false;
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&a, PSA_KEY_TYPE_HMAC);
+    psa_set_key_bits(&a, 256);
+    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_MESSAGE);
+    psa_set_key_algorithm(&a, PSA_ALG_HMAC(PSA_ALG_SHA_256));
+    psa_key_id_t id;
+    if (psa_import_key(&a, master_key, 32, &id) != PSA_SUCCESS) return false;
+    size_t mlen = 0;
+    psa_status_t st = psa_mac_compute(id, PSA_ALG_HMAC(PSA_ALG_SHA_256), ch, n,
+                                      mac, sizeof(mac), &mlen);
+    psa_destroy_key(id);
+    if (st != PSA_SUCCESS || mlen != 32) return false;
     as11_hex_encode(mac, 32, out);
     return true;
 }

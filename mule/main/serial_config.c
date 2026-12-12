@@ -43,7 +43,7 @@ static const char *TAG = "SERCFG";
 // A provision command with the longest fields the rest of the firmware accepts
 // (two 32-char SSIDs, two 64-char passwords) is well under 300 bytes. The cap
 // exists so a browser that never sends a newline cannot grow this buffer.
-#define LINE_MAX            512
+#define SERIAL_LINE_MAX     512   /* not LINE_MAX: ESP-IDF 6's libc defines that */
 #define REPLY_MAX           320
 #define RX_CHUNK            64
 #define TASK_STACK_SIZE     4096
@@ -175,7 +175,7 @@ static bool handle_line(char *line)
 
 static void serial_config_task(void *arg)
 {
-    static char line[LINE_MAX];
+    static char line[SERIAL_LINE_MAX];
     size_t len = 0;
     bool overflowed = false;
     uint8_t chunk[RX_CHUNK];

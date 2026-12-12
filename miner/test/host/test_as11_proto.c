@@ -9,11 +9,17 @@
  * Every vector was produced by the protocol's reference implementation
  * (maroliar/hass-resmed-airsense, MIT: srp.py and protocol.py) with fixed
  * random values, so a wrong byte here cannot agree with itself.
+ *
+ * The cipher, HMAC and hashes go through PSA Crypto (ESP-IDF 6, Mbed TLS 4),
+ * which Mbed TLS 3.6 also has; on the device ESP-IDF runs psa_crypto_init()
+ * at startup, here main() does.
  */
 
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#include "psa/crypto.h"
 
 #include "as11_fig.h"
 #include "as11_srp.h"
@@ -195,6 +201,7 @@ static void test_base64(void)
 
 int main(void)
 {
+    if (psa_crypto_init() != PSA_SUCCESS) { printf("FAIL psa_crypto_init\n"); return 1; }
     test_crc_and_frame();
     test_reassembler();
     test_srp();

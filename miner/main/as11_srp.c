@@ -4,8 +4,18 @@
 
 #include <string.h>
 
+/* ESP-IDF 6 ships Mbed TLS 4: the bignum API is private there and PSA has
+ * none, so it is declared the way ESP-IDF's own SRP does it (protocomm's
+ * esp_srp_mpi.c defines MBEDTLS_DECLARE_PRIVATE_IDENTIFIERS and includes
+ * mbedtls/private/bignum.h). SHA-256 is PSA. Mbed TLS 3.6, the host test's,
+ * has both at the old places and ignores the define. */
+#define MBEDTLS_DECLARE_PRIVATE_IDENTIFIERS
+#if __has_include("mbedtls/private/bignum.h")
+#include "mbedtls/private/bignum.h"
+#else
 #include "mbedtls/bignum.h"
-#include "mbedtls/sha256.h"
+#endif
+#include "psa/crypto.h"
 
 /* RFC 5054, 2048-bit group. */
 static const char *AS11_SRP_N_HEX =
@@ -20,19 +30,20 @@ static const char *AS11_SRP_N_HEX =
 
 static void sha256(const uint8_t *in, size_t n, uint8_t out[32])
 {
-    mbedtls_sha256(in, n, out, 0);
+    size_t len = 0;
+    psa_hash_compute(PSA_ALG_SHA_256, in, n, out, 32, &len);
 }
 
 /* H over several parts. */
 typedef struct { const uint8_t *p; size_t n; } part_t;
 static void sha256_parts(const part_t *parts, size_t count, uint8_t out[32])
 {
-    mbedtls_sha256_context c;
-    mbedtls_sha256_init(&c);
-    mbedtls_sha256_starts(&c, 0);
-    for (size_t i = 0; i < count; i++) mbedtls_sha256_update(&c, parts[i].p, parts[i].n);
-    mbedtls_sha256_finish(&c, out);
-    mbedtls_sha256_free(&c);
+    psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
+    size_t len = 0;
+    bool ok = psa_hash_setup(&op, PSA_ALG_SHA_256) == PSA_SUCCESS;
+    for (size_t i = 0; ok && i < count; i++)
+        ok = psa_hash_update(&op, parts[i].p, parts[i].n) == PSA_SUCCESS;
+    if (!ok || psa_hash_finish(&op, out, 32, &len) != PSA_SUCCESS) psa_hash_abort(&op);
 }
 
 /* PAD(x): x as 256 big-endian bytes. False when x does not fit. */

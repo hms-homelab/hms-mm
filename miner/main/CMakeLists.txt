@@ -18,11 +18,15 @@ idf_component_register(
         esp_wifi
         esp_http_client
         nvs_flash
-        driver
-        json
+        # ESP-IDF 6: `driver` keeps only the legacy I2C/touch/TWAI drivers;
+        # the UART and GPIO are their own components.
+        esp_driver_uart
+        esp_driver_gpio
         bt
         app_update
     PRIV_REQUIRES
         mbedtls
         esp_timer
 )
+# cJSON comes from espressif/cjson in main/idf_component.yml (ESP-IDF 6
+# removed the built-in `json` component).
