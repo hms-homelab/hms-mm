@@ -9,10 +9,18 @@ idf_component_register(
         "crash_guard.c"
         "ez_retry.c"
         "ez_error.c"
+        "backoff.c"
         "ble_stack.c"
         "o2ring_ble_nimble.c"
         "oxyii_proto.c"
         "ota_handler.c"
+        "as11_ble.c"
+        "as11_fig.c"
+        "as11_srp.c"
+        "as11_stream.c"
+        "as11_pick.c"
+        "as11_pull.c"
+        "as11_task.c"
     INCLUDE_DIRS "."
     REQUIRES
         esp_wifi

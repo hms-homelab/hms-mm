@@ -1,6 +1,6 @@
 /**
  * @file as11_stream.h
- * @brief One second of the AirSense 11's stream as a CDS1 block (SDD-001).
+ * @brief One second of the AirSense 11's stream as a CDS1 block.
  *
  * The machine reports every 200 ms: five samples of each fast channel
  * (PatientFlow, MaskPressure at 40 ms) and five repeats of each slow one. This
@@ -67,7 +67,7 @@ size_t as11_second_encode(const as11_second_t *s, const char *serial, uint8_t *o
 /* hms-cpap's integer for a channel's float, or AS11_STREAM_NULL for NaN. */
 int16_t as11_stream_quantise(as11_channel_t ch, float v);
 
-/* The ring rides the stream. The scanner task sets the ring's latest reading
+/* The ring rides the stream. The machine task sets the ring's latest reading
  * (SpO2 in %, heart rate in bpm, `valid` the ring's own flag) with the time it
  * was read; the host task applies it to each second as it closes. A reading
  * older than AS11_RING_STALE_MS, or an invalid one, leaves channels 12 and 13

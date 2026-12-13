@@ -11,6 +11,7 @@
 #include "ota_service.h"
 #include "nvs_config.h"
 #include "wifi_manager.h"
+#include "hms_link.h"
 
 #include "esp_log.h"
 #include "esp_system.h"
@@ -81,6 +82,20 @@ static const char PAGE_HTML[] =
 "Bluetooth interrupts card transfers. Leave it off unless you use a ring.</p>"
 "</div>"
 
+"<div class='card'><h3>AirSense 11 over Bluetooth</h3>"
+"<table id='a11'></table>"
+"<div id='a11b'></div>"
+"<p class='note'>The miner reads the machine over its own Bluetooth instead of the "
+"card, and the mule streams the night to your hms-cpap. hms-cpap address: an IP "
+"address or hostname only; the port is 8894 unless you changed it there.</p>"
+"<input id='hu' placeholder='hms-cpap address, e.g. 192.168.1.20' style='width:100%;"
+"box-sizing:border-box;padding:10px;margin:6px 0;border-radius:8px;border:1px solid #2A2D45;"
+"background:#0B0D18;color:#E0E0E0'>"
+"<input id='hp' placeholder='8894' style='width:100%;box-sizing:border-box;padding:10px;"
+"margin:6px 0;border-radius:8px;border:1px solid #2A2D45;background:#0B0D18;color:#E0E0E0'>"
+"<button class='btn' onclick='hms()'>Save hms-cpap address</button>"
+"</div>"
+
 "<div class='card'><h3>Firmware</h3>"
 "<a class='btn' href='/api/update'>Update firmware</a>"
 "</div>"
@@ -120,7 +135,20 @@ static const char PAGE_HTML[] =
 "var on=d.o2_enabled;document.getElementById('o2b').innerHTML="
 "'<button class=\"btn '+(on?'btn-red':'btn-green')+'\" onclick=\\'o2(!'+(on?'true':'false')+')\\'>'"
 "+(on?'Disable O2 Ring':'Enable O2 Ring')+'</button>';"
+"var a=d.as11||{};var g=row('Mode',a.mode?'on':'off',a.mode?'good':'');"
+"if(a.mode){g+=row('Machine',a.streaming?'streaming':'idle',a.streaming?'good':'');"
+"g+=row('hms-cpap',a.hms_url?(a.hms_url+':'+a.hms_port+(a.connected?' (connected)':' (not connected)')):'not set',"
+"a.connected?'good':'warn');g+=row('Blocks sent / held',a.blocks_sent+' / '+a.blocks_held);"
+"if(a.seconds_dropped)g+=row('Seconds dropped',a.seconds_dropped,'bad');}"
+"document.getElementById('a11').innerHTML=g;"
+"document.getElementById('hu').value=a.hms_url||'';document.getElementById('hp').value=a.hms_port||8894;"
+"document.getElementById('a11b').innerHTML='<button class=\"btn '+(a.mode?'btn-red':'btn-green')+'\" "
+"onclick=\\'a11(!'+(a.mode?'true':'false')+')\\'>'+(a.mode?'Turn AirSense 11 mode off':'Turn AirSense 11 mode on')+'</button>';"
 "}).catch(e=>{document.getElementById('sub').textContent='Could not read status';});}"
+"function a11(v){if(!confirm(v?'The miner stops reading the card and restarts into AirSense 11 mode. Continue?'"
+":'The miner goes back to the card and restarts. Continue?'))return;post('/api/config',{as11_enabled:v});}"
+"function hms(){var p=parseInt(document.getElementById('hp').value||'8894',10);"
+"post('/api/config',{hms_url:document.getElementById('hu').value.trim(),hms_port:p});}"
 "function o2(v){if(!confirm('The miner restarts to apply this. Continue?'))return;"
 "post('/api/config',{o2_enabled:v});}"
 "function act(u,b,msg){if(!confirm(msg))return;post(u,b);}"
@@ -214,6 +242,24 @@ static esp_err_t handle_status(httpd_req_t *req)
         cJSON_AddNumberToObject(upd, "written", (double)ota.written);
         cJSON_AddNumberToObject(upd, "total", (double)ota.total);
         if (ota.error) cJSON_AddStringToObject(upd, "error", ota.error);
+    }
+
+    /* The AirSense 11 stream and where it goes. */
+    hms_link_status_t hl;
+    hms_link_status(&hl);
+    cJSON *a11 = cJSON_AddObjectToObject(json, "as11");
+    if (a11) {
+        char host[64] = "";
+        nvs_config_get_hms_url(host, sizeof(host));
+        cJSON_AddBoolToObject(a11, "mode", hl.as11_mode);
+        cJSON_AddBoolToObject(a11, "streaming", hl.streaming);
+        cJSON_AddStringToObject(a11, "hms_url", host);
+        cJSON_AddNumberToObject(a11, "hms_port", nvs_config_get_hms_port());
+        cJSON_AddBoolToObject(a11, "connected", hl.connected);
+        cJSON_AddNumberToObject(a11, "blocks_sent", hl.blocks_sent);
+        cJSON_AddNumberToObject(a11, "blocks_acked", hl.blocks_acked);
+        cJSON_AddNumberToObject(a11, "blocks_held", hl.blocks_held);
+        cJSON_AddNumberToObject(a11, "seconds_dropped", hl.seconds_dropped);
     }
 
     miner_ezshare_diag_t d;
@@ -327,6 +373,42 @@ static esp_err_t handle_config(httpd_req_t *req)
             httpd_resp_set_status(req, "502 Bad Gateway");
             httpd_resp_sendstr(req, "The miner did not confirm the change.");
         }
+        return ESP_OK;
+    }
+
+    /* The hms-cpap the AirSense 11 stream goes to, and the
+     * miner's AirSense 11 mode. Neither restarts the mule. */
+    cJSON *hu = cJSON_GetObjectItem(body, "hms_url");
+    cJSON *hp = cJSON_GetObjectItem(body, "hms_port");
+    cJSON *a11 = cJSON_GetObjectItem(body, "as11_enabled");
+    if ((cJSON_IsString(hu) || cJSON_IsNumber(hp) || cJSON_IsBool(a11)) &&
+        !cJSON_GetObjectItem(body, "wifi_ssid")) {
+        bool ok = true;
+        const char *msg = "Saved.";
+        if (cJSON_IsString(hu)) {
+            /* An IP address or hostname only: no scheme, port or path. */
+            const char *h = hu->valuestring;
+            if (strlen(h) > 63 || strpbrk(h, ":/ ?#@")) ok = false;
+            else nvs_config_set_hms_url(h);
+        }
+        if (ok && cJSON_IsNumber(hp)) {
+            if (hp->valueint < 1 || hp->valueint > 65535) ok = false;
+            else nvs_config_set_hms_port((uint16_t)hp->valueint);
+        }
+        if (ok && (cJSON_IsString(hu) || cJSON_IsNumber(hp))) hms_link_target_changed();
+        if (ok && cJSON_IsBool(a11)) {
+            bool changed = false;
+            ok = miner_link_set_as11_enabled(cJSON_IsTrue(a11), &changed);
+            msg = changed ? "Saved. The miner is restarting into the new mode." : "Saved.";
+        }
+        cJSON_Delete(body);
+        if (!ok) {
+            httpd_resp_set_status(req, "400 Bad Request");
+            httpd_resp_sendstr(req, "The hms-cpap address is an IP address or hostname only, the port 1 to "
+                                    "65535; or the miner did not confirm the mode.");
+            return ESP_OK;
+        }
+        httpd_resp_sendstr(req, msg);
         return ESP_OK;
     }
 

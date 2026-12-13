@@ -58,7 +58,7 @@ static const ble_uuid128_t NOTIFY_UUID = BLE_UUID128_INIT(
     0x57, 0x9a, 0x05, 0x43, 0x52, 0xcd, 0xb1, 0xa6,
     0x1a, 0x4b, 0xe7, 0xa8, 0x4a, 0x59, 0x34, 0x07);
 
-/* SDD-001: the O2Ring-S (T8520) has none of the above. It speaks "OxyII" on
+/* The O2Ring-S (T8520) has none of the above. It speaks "OxyII" on
  * E8FB0001-A14B-98F9-831B-4E2941D01248, write ...0002, notify ...0003. */
 static const ble_uuid128_t OXY_SVC_UUID = BLE_UUID128_INIT(
     0x48, 0x12, 0xd0, 0x41, 0x29, 0x4e, 0x1b, 0x83,
@@ -95,7 +95,7 @@ static bool s_oxy_skip_t8520 = false;
 /* ── NimBLE / connection state ── */
 
 static ble_addr_t s_peer_addr;
-/* SDD-001: the scanner task is connecting the machine; the ring's search waits. */
+/* The scanner task is connecting the machine; the ring's search waits. */
 static bool     s_paused = false;
 static bool     s_have_cached = false;
 static bool     s_connecting_cached = false;
@@ -121,7 +121,7 @@ static EventGroupHandle_t s_cmd_events;
 #define EVT_CONNECTED       (1 << 1)
 #define EVT_CLOSE_ACK       (1 << 2)
 #define EVT_DISCONNECTED    (1 << 3)   /* deinit waits for this before the host stop */
-/* SDD-001: the shortest connection interval (1.25 ms units) the controller
+/* The shortest connection interval (1.25 ms units) the controller
  * takes for the ring next to the machine's 15 ms link: 30 ms. */
 #define O2RING_ITVL_FLOOR   24
 
@@ -437,7 +437,7 @@ static esp_err_t send_and_wait(uint8_t cmd, uint16_t block,
     return ESP_OK;
 }
 
-/* ── OxyII (O2Ring-S) requests, SDD-001 ── */
+/* ── OxyII (O2Ring-S) requests ── */
 
 /* One block each way. The input is copied first: oxyii_proto may hand the same
  * buffer as in and out, and ESP-IDF builds PSA with
@@ -687,7 +687,7 @@ static bool adv_advertises_svc_uuid(const struct ble_hs_adv_fields *f)
     return false;
 }
 
-/* SDD-001: an O2Ring-S, by its name or the OxyII service. *by_t8520 says the
+/* An O2Ring-S, by its name or the OxyII service. *by_t8520 says the
  * match was only its worn-mode name. */
 static bool adv_is_oxyii(const struct ble_hs_adv_fields *f, const uint8_t *name,
                          size_t name_len, bool *by_t8520)
@@ -1164,7 +1164,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 /* The host task, the sync and the reset callbacks live in ble_stack.c, shared
  * with the AirSense 11; the first connect attempt starts from o2ring_ble_init. */
 
-/* ── OxyII operations behind the public API (SDD-001). Called with s_cmd_mutex held. ── */
+/* ── OxyII operations behind the public API. Called with s_cmd_mutex held. ── */
 
 static esp_err_t oxy_refresh_info(void)
 {
@@ -1358,7 +1358,7 @@ esp_err_t o2ring_ble_init(void)
 
     o2ring_load_cached_addr();
 
-    /* SDD-001: the stack is shared with the machine (ble_stack.c). The owner
+    /* The stack is shared with the machine (ble_stack.c). The owner
      * brings NimBLE up on the first acquire and has synced by the time this
      * returns, so the first connect attempt starts right here, on this task,
      * instead of from a sync callback. */
@@ -1585,7 +1585,7 @@ esp_err_t o2ring_ble_connect_and_wait(uint32_t timeout_ms)
     return ESP_ERR_TIMEOUT;
 }
 
-/* ── SDD-001: the machine comes first ──
+/* ── The machine comes first ──
  * The scanner task pauses the ring's search (a scan, or a connect in flight)
  * before the machine's module scans, and resumes it once the machine is on. A
  * ring that is already connected is not touched: its link is permanent. */

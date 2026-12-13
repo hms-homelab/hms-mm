@@ -16,6 +16,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_http_server.h"
 #include "uart_handler.h"
 #include "wifi_manager.h"
@@ -29,6 +30,8 @@
 #include "miner_link.h"
 #include "mule_task.h"
 #include "serial_config.h"
+#include "hms_link.h"
+#include "backoff.h"
 #include "config.h"
 
 static const char *TAG = "MAIN";
@@ -150,10 +153,29 @@ void app_main(void)
     mule_task_init();
     mule_task_start();
 
+    /* The miner's AirSense 11 frames are routed from now on; the
+     * link asks the miner its mode and streams to hms-cpap when it is set. */
+    hms_link_start();
+
     ESP_LOGI(TAG, "=== mule running — proxy mode ===");
 
+    /* A miner that did not answer at boot is asked again, 30 s, 60, 120, 240,
+     * then every 5 min, until it does. Before, it was asked only at boot, so a
+     * miner plugged in or reflashed later showed "unknown" until the mule
+     * restarted. */
+    uint32_t miner_asks = 0;
+    int64_t next_miner_ask = esp_timer_get_time() + 30000LL * 1000;
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(30000));
         ESP_LOGI(TAG, "WiFi: %s", wifi_manager_is_connected() ? "OK" : "DOWN");
+        if (strcmp(miner_link_cached_version(), "unknown") == 0 && esp_timer_get_time() >= next_miner_ask) {
+            if (miner_link_query_version(mver, sizeof(mver))) {
+                ESP_LOGI(TAG, "Link OK: miner firmware %s", mver);
+            } else {
+                const uint32_t ms = backoff_delay_ms(++miner_asks, 30000, 5 * 60 * 1000);
+                ESP_LOGW(TAG, "The miner still does not answer, next try in %lu s", (unsigned long)(ms / 1000));
+                next_miner_ask = esp_timer_get_time() + (int64_t)ms * 1000;
+            }
+        }
     }
 }

@@ -12,7 +12,7 @@ CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
-# SDD-001 D9: WiFi buffers for one slow client, the ez Share (IDF defaults
+# WiFi buffers for one slow client, the ez Share (IDF defaults
 # 10 / 32 / 32 / 32). Every buffer not reserved is heap the Bluetooth links
 # can use.
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
@@ -41,7 +41,7 @@ CONFIG_BT_NIMBLE_PINNED_TO_CORE=0
 # link from there. 8192 fails to allocate once the heap is busy, and NimBLE
 # then reports ready with no host task running.
 CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144
-# SDD-001: the ring and the AirSense 11, both links held at once.
+# The ring and the AirSense 11, both links held at once.
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2
 CONFIG_BT_NIMBLE_MAX_BONDS=0
 CONFIG_BT_NIMBLE_MAX_CCCDS=2
@@ -60,7 +60,7 @@ CONFIG_BT_NIMBLE_NVS_PERSIST=n
 # costs 828 B, and the report and duplicate caches are sized for a room with
 # one ring rather than a crowd. Every KB here is headroom the moment the stack
 # comes up beside the held ezShare link.
-# SDD-001: 3, not 2. With 2 the ring's connect was refused on the spot
+# 3, not 2. With 2 the ring's connect was refused on the spot
 # (0x207) next to the machine's link plus the ring's scan.
 CONFIG_BT_CTRL_BLE_MAX_ACT=3
 CONFIG_BT_CTRL_BLE_ADV_REPORT_FLOW_CTRL_NUM=50

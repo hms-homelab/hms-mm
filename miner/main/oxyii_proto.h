@@ -1,6 +1,6 @@
 /**
  * @file oxyii_proto.h
- * @brief The O2Ring-S (T8520) "OxyII" protocol: frames, payloads, replies (SDD-001).
+ * @brief The O2Ring-S (T8520) "OxyII" protocol: frames, payloads, replies.
  *
  * Pure functions, no BLE and no ESP-IDF, so the host test exercises every byte
  * the miner puts on the air. The BLE side lives in o2ring_ble_nimble.c.

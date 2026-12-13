@@ -1,6 +1,6 @@
 /**
  * @file oxyii_proto.c
- * @brief O2Ring-S "OxyII" frames, payloads and replies (SDD-001). See oxyii_proto.h.
+ * @brief O2Ring-S "OxyII" frames, payloads and replies. See oxyii_proto.h.
  */
 
 #include "oxyii_proto.h"

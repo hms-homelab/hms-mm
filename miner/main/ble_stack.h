@@ -1,6 +1,6 @@
 /**
  * @file ble_stack.h
- * @brief One NimBLE stack, shared by the ring and the machine (SDD-001).
+ * @brief One NimBLE stack, shared by the ring and the machine.
  *
  * Each module used to bring the whole stack up and down for its own job, so
  * the ring and the AirSense 11 could never be connected at once. This owner

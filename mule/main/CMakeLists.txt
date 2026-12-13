@@ -14,6 +14,9 @@ idf_component_register(
         "ota_service.c"
         "mule_task.c"
         "serial_config.c"
+        "as11_block.c"
+        "hms_link.c"
+        "backoff.c"
     INCLUDE_DIRS "."
     REQUIRES
         esp_wifi
@@ -33,4 +36,5 @@ idf_component_register(
     PRIV_REQUIRES
         mbedtls
         esp_timer
+        esp_ringbuf
 )

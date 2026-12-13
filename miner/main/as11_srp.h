@@ -1,6 +1,6 @@
 /**
  * @file as11_srp.h
- * @brief SRP-6a as the AirSense 11 pairs (SDD-001), on mbedTLS bignums.
+ * @brief SRP-6a as the AirSense 11 pairs, on mbedTLS bignums.
  *
  * The first pairing with the code on the machine's screen (PROTOCOL.md §4 of
  * github.com/maroliar/hass-resmed-airsense, MIT):

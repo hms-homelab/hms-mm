@@ -104,6 +104,24 @@ void nvs_config_set_ezshare(const char *ssid, const char *pass)
 bool nvs_config_get_serial(char *b, size_t s) { return read_str("serial", b, s); }
 void nvs_config_set_serial(const char *serial) { write_str("serial", serial); }
 
+/* The hms-cpap the AirSense 11 stream goes to. "" = none. */
+bool nvs_config_get_hms_url(char *b, size_t s) { return read_str("hms_url", b, s) && b[0]; }
+void nvs_config_set_hms_url(const char *host) { write_str("hms_url", host ? host : ""); }
+
+uint16_t nvs_config_get_hms_port(void)
+{
+    uint16_t port = 0;
+    if (!s_nvs || nvs_get_u16(s_nvs, "hms_port", &port) != ESP_OK || port == 0) return 8894;
+    return port;
+}
+
+void nvs_config_set_hms_port(uint16_t port)
+{
+    if (!s_nvs) return;
+    nvs_set_u16(s_nvs, "hms_port", port);
+    nvs_commit(s_nvs);
+}
+
 void nvs_config_clear_wifi(void)
 {
     /* Clear the home WiFi only. ezShare credentials and the serial survive, so

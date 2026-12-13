@@ -67,6 +67,17 @@ void uart_link_unlock(void);
 void uart_rx_flush(void);
 
 /**
+ * @brief Where the miner's unasked as11_* frames go.
+ *
+ * Every frame that starts {"type":"as11_ is handed to the sink by whichever
+ * task is reading the link, instead of being returned to that reader. The
+ * sink runs on the reader's task with the link lock held: it must copy what
+ * it keeps and return at once. NULL (the default) turns routing off.
+ */
+typedef void (*uart_as11_sink_t)(const char *line, size_t len);
+void uart_set_as11_sink(uart_as11_sink_t sink);
+
+/**
  * @brief Deinitialize UART
  */
 void uart_handler_deinit(void);

@@ -186,6 +186,21 @@ bool miner_link_set_o2_enabled(bool enabled)
     return got == enabled;
 }
 
+/* ── AirSense 11 mode ─────────────────────────────────────────────── */
+
+bool miner_link_set_as11_enabled(bool enabled, bool *changed)
+{
+    cJSON *reply = exchange("set_config", "as11_enabled", cJSON_CreateBool(enabled),
+                            "config_ack", CTRL_REPLY_TIMEOUT_MS);
+    if (!reply) return false;
+    cJSON *ch = cJSON_GetObjectItem(reply, "changed");
+    cJSON *en = cJSON_GetObjectItem(reply, "as11_enabled");
+    const bool ok = cJSON_IsBool(en) && cJSON_IsTrue(en) == enabled;
+    if (changed) *changed = cJSON_IsTrue(ch);
+    cJSON_Delete(reply);
+    return ok;
+}
+
 /* ── ezShare diagnostics ──────────────────────────────────────────── */
 
 void miner_link_note_diag(bool assoc, int rssi, int reason)

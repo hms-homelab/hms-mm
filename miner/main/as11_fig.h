@@ -1,6 +1,6 @@
 /**
  * @file as11_fig.h
- * @brief The AirSense 11's "FIG" Bluetooth framing and session crypto (SDD-001).
+ * @brief The AirSense 11's "FIG" Bluetooth framing and session crypto.
  *
  * Pure functions over bytes, no BLE, no ESP-IDF beyond mbedTLS, so the host
  * test exercises every byte the miner puts on the air. The GATT side lives in

@@ -1,6 +1,6 @@
 /**
  * @file ble_stack.c
- * @brief One NimBLE stack, shared by the ring and the machine (SDD-001).
+ * @brief One NimBLE stack, shared by the ring and the machine.
  */
 #include "ble_stack.h"
 

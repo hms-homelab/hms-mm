@@ -68,6 +68,15 @@ bool miner_link_cached_o2_enabled(void);
  */
 bool miner_link_set_o2_enabled(bool enabled);
 
+/**
+ * @brief Set the miner's AirSense 11 mode (set_config
+ *        {as11_enabled}).
+ *
+ * The miner restarts into the mode when it changed (*changed true); its
+ * as11_state after the restart shows what applied.
+ */
+bool miner_link_set_as11_enabled(bool enabled, bool *changed);
+
 /** Record diagnostics seen on a miner error frame. Called by file_server. */
 void miner_link_note_diag(bool assoc, int rssi, int reason);
 

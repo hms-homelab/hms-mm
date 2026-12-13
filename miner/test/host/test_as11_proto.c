@@ -1,5 +1,5 @@
 /*
- * SDD-001: host test for the AirSense 11's FIG framing, session cipher and
+ * Host test for the AirSense 11's FIG framing, session cipher and
  * SRP-6a pairing.
  *
  *   cc -I miner/main -I$(brew --prefix mbedtls@3)/include \

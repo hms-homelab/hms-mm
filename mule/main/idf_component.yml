@@ -6,3 +6,5 @@ dependencies:
   # ESP-IDF 6 removed the built-in `json` component; cJSON is the same
   # library from the registry, same header and API.
   espressif/cjson: '^1.7.19'
+  # The AirSense 11 stream to hms-cpap is a plain ws:// client.
+  espressif/esp_websocket_client: '^1.4.0'

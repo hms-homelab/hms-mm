@@ -1,5 +1,5 @@
 /*
- * SDD-001: host test for the O2Ring-S (OxyII) codec.
+ * Host test for the O2Ring-S (OxyII) codec.
  *
  *   cc -I miner/main -I$(brew --prefix openssl@3)/include \
  *      miner/test/host/test_oxyii_proto.c miner/main/oxyii_proto.c \

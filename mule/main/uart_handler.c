@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "cJSON.h"
 #include "config.h"
+#include "uart_handler.h"
 
 static const char *TAG = LOG_TAG_UART;
 static QueueHandle_t uart_queue = NULL;
@@ -167,9 +168,20 @@ static int accum_fill(uint32_t wait_ms)
     return n;
 }
 
+/* Frames the miner sends unasked (the AirSense 11's seconds,
+ * events, state, a pull's data and answers) all start with this, and go to
+ * the sink whichever task is reading: a control exchange waiting for its own
+ * reply must neither take them as its reply nor throw them away. */
+#define AS11_PREFIX     "{\"type\":\"as11_"
+#define AS11_PREFIX_LEN (sizeof(AS11_PREFIX) - 1)
+static uart_as11_sink_t s_as11_sink;
+
+void uart_set_as11_sink(uart_as11_sink_t sink) { s_as11_sink = sink; }
+
 /* Consume one complete frame if the accumulator holds one. Writes it to out
  * NUL-terminated with the newline stripped, and returns its length.
- * Returns -1 when no complete frame is buffered yet. */
+ * Returns -1 when no complete frame is buffered yet, and -2 when the frame
+ * was an as11_* one handed to the sink (read again). */
 static int accum_take_line(char *out, size_t out_size)
 {
     char *nl = memchr(s_accum, '\n', s_accum_len);
@@ -187,6 +199,14 @@ static int accum_take_line(char *out, size_t out_size)
 
     size_t line_len = (size_t)(nl - s_accum);
     size_t consumed = line_len + 1;                    /* frame + its newline */
+
+    if (s_as11_sink && line_len >= AS11_PREFIX_LEN &&
+        memcmp(s_accum, AS11_PREFIX, AS11_PREFIX_LEN) == 0) {
+        s_as11_sink(s_accum, line_len);                /* copies what it keeps */
+        s_accum_len -= consumed;
+        memmove(s_accum, s_accum + consumed, s_accum_len);
+        return -2;
+    }
     size_t copy     = line_len < out_size - 1 ? line_len : out_size - 1;
     if (copy < line_len)
         ESP_LOGW(TAG, "frame of %u B truncated into a %u B buffer",
@@ -212,8 +232,10 @@ int uart_receive_json(char *buffer, size_t buffer_size, uint32_t timeout_ms) {
     }
 
     /* An earlier block read may already have buffered a whole frame — deliver
-     * that before touching the driver. */
-    int got = accum_take_line(buffer, buffer_size);
+     * that before touching the driver. as11_* frames go to their sink and the
+     * next one is looked at. */
+    int got;
+    while ((got = accum_take_line(buffer, buffer_size)) == -2) {}
     if (got >= 0) return got;
 
     TickType_t start   = xTaskGetTickCount();
@@ -224,7 +246,7 @@ int uart_receive_json(char *buffer, size_t buffer_size, uint32_t timeout_ms) {
             ESP_LOGE(TAG, "UART read error");
             return -1;
         }
-        got = accum_take_line(buffer, buffer_size);
+        while ((got = accum_take_line(buffer, buffer_size)) == -2) {}
         if (got >= 0) return got;
     } while ((xTaskGetTickCount() - start) <= timeout);
 
