@@ -5,6 +5,65 @@ independently — a release often touches one board and not the other, and eithe
 can be updated without the other, so in the field they legitimately differ.
 `/api/status` reports both (`fw` and `miner_fw`).
 
+## [2.0.0] - 2026-12-13 — miner 2.0.0, mule 2.0.0
+
+Both boards, and AirSense 11 mode needs both on 2.0.0.
+
+### Added
+- **AirSense 11 over Bluetooth.** For an AirSense 11 there is no card: the
+  miner talks to the machine over its own Bluetooth link instead. Turn it on
+  with **AirSense 11 mode** on the device page (or `POST /api/config
+  {"as11_enabled":true}`); the miner restarts into it, with no ezShare WiFi at
+  all. In therapy it receives the machine's stream one second at a time, and
+  the mule merges the seconds into 10 s blocks and sends them to your own
+  hms-cpap (5.8.0 or newer) over `ws://<hms_url>:<hms_port>/mule/v1/device`,
+  the protocol in hms-cpap's `docs/MULE_LOCAL_STREAM.md`. Blocks hms-cpap has
+  not acknowledged are held in RAM (up to 40 KB, about five minutes) and sent
+  again on reconnect. Pairing, the spool download and forgetting the machine
+  are commands from hms-cpap. An O2Ring, if you have one, is read every 30 s
+  during therapy and rides along in the same blocks.
+- **The O2Ring-S (T8520).** It has no Viatom service, so it was never found.
+  It is now matched by its `S8-AW` / `T8520` names or its OxyII service and
+  spoken to in its own protocol, including the encrypted session newer rings
+  answer with. Live readings work as before; its files list as
+  `<YYYYMMDDhhmmss>.o2s` and a download resumes at its offset after a
+  reconnect. The original O2Ring keeps its path, and the mule's `/o2ring/*`
+  routes do not change.
+- **Status:** `/api/status` carries an `as11` object (`mode`, `streaming`,
+  `hms_url`, `hms_port`, `connected`, `blocks_sent`, `blocks_acked`,
+  `blocks_held`, `seconds_dropped`). `/api/config` takes `hms_url`,
+  `hms_port` and `as11_enabled`, none of which restart the mule.
+
+### Changed
+- **ESP-IDF 6.1.1** on both boards (was 5.x). Build with 6.1.1: the json
+  component is gone (cJSON comes from `espressif/cjson`) and Mbed TLS 4 moved
+  SHA-256, HMAC and AES behind PSA. Releases build in `espressif/idf:v6.1.1`.
+- **One NimBLE stack** on the miner, shared by the ring and the machine, so
+  both links can be held at once.
+- **More heap.** Smaller WiFi buffer pools on both boards (the miner has one
+  client, the mule a LAN API and one stream), a 2 KB TLS out record on the
+  mule, and sockets that fail are closed with a reset so their queued data is
+  freed at once.
+- **Retries back off and never stop.** A machine that is not advertising is
+  looked for again after 30 s, then 60, 120, 240, then every 5 min for as long
+  as AirSense 11 mode is on; a stream that hands over a second starts the
+  count again. The mule's connection to hms-cpap backs off the same way from
+  10 s to 5 min (it was a fixed 10 s), as does its question about the miner's
+  mode.
+
+### Fixed
+- **A miner that was not there at boot stayed "unknown".** The mule asked for
+  the miner's version only at boot, so a miner plugged in, reseated or
+  reflashed later showed `miner_fw: "unknown"` until the mule restarted. It is
+  now asked again, 30 s apart and backing off to every 5 min, until it answers.
+
+### Upgrading
+- Partition tables are unchanged, so NVS survives a flash. Delete `sdkconfig`
+  before building (see *Setup*): an old one carries 5.x settings.
+- hms-cpap (9.0.0 and older) refuses to forget the machine for a unit on
+  2.0.0: it asks for firmware 6.0.3 or newer before it sends `as11_forget`.
+  Pairing, streaming and the spool download are not affected.
+
 ## [1.0.3] - 2026-10-01 — miner 1.0.3, mule 1.0.2
 
 Miner only. Numbered 1.0.3 rather than 1.0.2 because the `v1.0.2` tag is the
