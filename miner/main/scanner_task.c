@@ -24,6 +24,8 @@
 #include "config.h"
 #include "o2ring_ble.h"
 #include "ota_handler.h"
+#include "as11_ble.h"
+#include "as11_task.h"
 
 static const char *TAG = LOG_TAG_SCANNER;
 
@@ -45,6 +47,10 @@ static volatile bool s_link_lost = false;
 static int o2ring_req_id = 0;
 static char o2ring_cmd[16] = {0};
 static char o2ring_filename[O2RING_MAX_FILENAME] = {0};
+
+/* AirSense 11 mode, read once at boot (it changes only across a
+ * restart). The miner then starts no ezShare WiFi and has no card to serve. */
+static bool s_as11_mode = false;
 
 
 /* Current proxy request */
@@ -401,8 +407,32 @@ static bool ezshare_link_up(void)
     return wifi_manager_is_connected();
 }
 
+/* In AirSense 11 mode the ring's link is held for good, beside
+ * the machine's: there is no card to yield the heap to. The ring is brought
+ * up here and kept; the machine task reads it into the stream. */
+#define AS11_RING_UP_RETRY_MS 30000
+
+static void hold_ring_for_machine(void)
+{
+    static int64_t s_next_try_us;
+    const int64_t now = esp_timer_get_time();
+    if (now < s_next_try_us) return;
+    s_next_try_us = now + (int64_t)AS11_RING_UP_RETRY_MS * 1000;
+    if (!s_ble_initialized) {
+        if (o2ring_ble_init() != ESP_OK) { ESP_LOGW(TAG, "ring: BLE init failed beside the machine"); return; }
+        s_ble_initialized = true;
+        o2ring_ble_set_auto_reconnect(true);
+        o2ring_ble_search_resume();   /* the ring's own reconnect: cached address, then a scan */
+    }
+    s_ble_last_use_us = now;
+}
+
 static void look_after_ble(void)
 {
+    if (s_as11_mode) {
+        if (nvs_config_ble_active()) hold_ring_for_machine();
+        return;
+    }
     if (s_link_lost) {
         s_link_lost = false;
         release_ble("ezShare link lost, yielding the radio");
@@ -413,10 +443,61 @@ static void look_after_ble(void)
     }
 }
 
+/* ── AirSense 11 ───────────────────────────────────────────────── */
+
+/* as11_req {req_id, op, code?, spool?, from?, keys?}: handed to the machine
+ * task, which answers. */
+static void handle_as11_req(cJSON *root)
+{
+    cJSON *id_j   = cJSON_GetObjectItem(root, "req_id");
+    cJSON *op_j   = cJSON_GetObjectItem(root, "op");
+    cJSON *code_j = cJSON_GetObjectItem(root, "code");
+    cJSON *sp_j   = cJSON_GetObjectItem(root, "spool");
+    cJSON *from_j = cJSON_GetObjectItem(root, "from");
+    cJSON *keys_j = cJSON_GetObjectItem(root, "keys");
+    if (!cJSON_IsString(op_j)) return;
+    int kind = AS11_PULL_SUMMARY;
+    if (cJSON_IsString(sp_j)) {
+        if (strcmp(sp_j->valuestring, "Identification") == 0) kind = AS11_PULL_IDENTIFICATION;
+        else if (strcmp(sp_j->valuestring, "Settings") == 0) kind = AS11_PULL_SETTINGS;
+    }
+    as11_task_request(cJSON_IsNumber(id_j) ? id_j->valueint : 0, op_j->valuestring,
+                      cJSON_IsString(code_j) ? code_j->valuestring : NULL, kind,
+                      cJSON_IsString(from_j) ? from_j->valuestring : NULL,
+                      !cJSON_IsBool(keys_j) || cJSON_IsTrue(keys_j));
+}
+
+/* set_config {as11_enabled}: stored, then the miner restarts into the mode,
+ * as o2_set_enabled does. An unchanged value is answered and nothing more. */
+static bool handle_as11_enabled(cJSON *root)
+{
+    cJSON *en = cJSON_GetObjectItem(root, "as11_enabled");
+    if (!cJSON_IsBool(en)) return false;
+    const bool want = cJSON_IsTrue(en);
+    const bool changed = want != as11_enabled_load();
+    if (changed) as11_enabled_save(want);
+    ESP_LOGI(TAG, "set_config: as11_enabled=%d (%s)", want, changed ? "changed, restarting" : "unchanged");
+    cJSON *ack = cJSON_CreateObject();
+    cJSON_AddStringToObject(ack, "type", "config_ack");
+    cJSON_AddStringToObject(ack, "status", "ok");
+    cJSON_AddBoolToObject(ack, "changed", changed);
+    cJSON_AddBoolToObject(ack, "as11_enabled", want);
+    char *json = cJSON_PrintUnformatted(ack);
+    if (json) { uart_send_json(json); free(json); }
+    cJSON_Delete(ack);
+    if (changed) {
+        uart_wait_tx_done(UART_PORT_NUM, pdMS_TO_TICKS(2000));
+        vTaskDelay(pdMS_TO_TICKS(500));
+        esp_restart();
+    }
+    return true;
+}
+
 /* ── Handle set_config from mule ───────────────────────────────── */
 
 static void handle_set_config(cJSON *root)
 {
+    if (handle_as11_enabled(root)) return;
     cJSON *ssid_j = cJSON_GetObjectItem(root, "ez_ssid");
     cJSON *pass_j = cJSON_GetObjectItem(root, "ez_pass");
 
@@ -731,6 +812,8 @@ static void scanner_task_loop(void *pvParameters)
                     handle_o2_set_enabled(root);
                 } else if (strcmp(type->valuestring, "ota_begin") == 0) {
                     handle_ota_begin(root);
+                } else if (strcmp(type->valuestring, "as11_req") == 0) {
+                    handle_as11_req(root);
                 } else if (strcmp(type->valuestring, "o2ring_req") == 0) {
                     cJSON *id_j  = cJSON_GetObjectItem(root, "id");
                     cJSON *cmd_j = cJSON_GetObjectItem(root, "cmd");
@@ -777,6 +860,12 @@ static void scanner_task_loop(void *pvParameters)
             }
 
             case SCANNER_PROXY: {
+                if (s_as11_mode) {
+                    /* No ezShare WiFi in AirSense 11 mode. */
+                    send_error_json(proxy_req_id, "AirSense 11 mode: no card link", "AS11_MODE");
+                    current_state = SCANNER_IDLE;
+                    break;
+                }
                 /* The card owns the heap. With the ring's stack and link up,
                  * a held ezShare link leaves too little for the card's own
                  * burst (the HTTP client and its buffers need nearly all of
@@ -1010,11 +1099,19 @@ esp_err_t scanner_task_start(void)
     if (esp_task_wdt_reconfigure(&wdt) != ESP_OK && esp_task_wdt_init(&wdt) != ESP_OK)
         ESP_LOGE(TAG, "hang guard: task watchdog could not be configured");
 
-    /* Hold the ezShare link from boot. Power save off only while the ring is
-     * off: ESP-IDF requires modem sleep while Bluetooth is enabled. */
-    wifi_manager_set_power_save(!nvs_config_ble_active());
-    wifi_manager_set_link_cb(on_link_change);
-    wifi_manager_start(ez_ssid, ez_pass);
+    s_as11_mode = as11_enabled_load();
+    if (s_as11_mode) {
+        /* The machine over Bluetooth, no card. No ezShare WiFi:
+         * its heap and airtime go to the machine and the ring. */
+        ESP_LOGI(TAG, "AirSense 11 mode: no ezShare link, the machine task owns the radio");
+        as11_task_start();
+    } else {
+        /* Hold the ezShare link from boot. Power save off only while the ring is
+         * off: ESP-IDF requires modem sleep while Bluetooth is enabled. */
+        wifi_manager_set_power_save(!nvs_config_ble_active());
+        wifi_manager_set_link_cb(on_link_change);
+        wifi_manager_start(ez_ssid, ez_pass);
+    }
 
     task_running = true;
     if (xTaskCreate(scanner_task_loop, "miner_task", SCANNER_TASK_STACK_SIZE,

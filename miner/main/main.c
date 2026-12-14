@@ -15,6 +15,7 @@
 #include "config.h"
 #include "ota_handler.h"
 #include "crash_guard.h"
+#include "as11_ble.h"
 
 static const char *TAG = "MAIN";
 
@@ -25,8 +26,12 @@ void app_main(void)
     nvs_config_init();
     crash_guard_init();
     uart_handler_init();
-    wifi_manager_init();
-    ezshare_client_init();
+    /* In AirSense 11 mode there is no card, so the WiFi driver
+     * is never brought up: its buffers are heap the two Bluetooth links use. */
+    if (!as11_enabled_load()) {
+        wifi_manager_init();
+        ezshare_client_init();
+    }
 
     /* If this boot is running a freshly written image, it now has a deadline
      * to prove it can still hear the mule. Arm before the scanner starts, so
@@ -57,6 +62,7 @@ void app_main(void)
             default:             s = "UNKNOWN"; break;
         }
         ESP_LOGI(TAG, "State: %s | WiFi: %s", s,
-                 wifi_manager_is_connected() ? "ezShare" : "disconnected");
+                 as11_enabled_load() ? "off (AirSense 11 mode)"
+                 : wifi_manager_is_connected() ? "ezShare" : "disconnected");
     }
 }

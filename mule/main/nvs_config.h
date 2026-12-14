@@ -24,6 +24,14 @@ void nvs_config_set_ezshare(const char *ssid, const char *pass);
 bool nvs_config_get_serial(char *buf, size_t buf_size);
 void nvs_config_set_serial(const char *serial);
 
+/* The hms-cpap the AirSense 11 stream goes to. The host is an
+ * IP address or hostname only ("" = no stream); the port is 8894 when never
+ * set. */
+bool     nvs_config_get_hms_url(char *buf, size_t buf_size);
+void     nvs_config_set_hms_url(const char *host);
+uint16_t nvs_config_get_hms_port(void);
+void     nvs_config_set_hms_port(uint16_t port);
+
 // Consecutive boots where the stored WiFi could not be joined. Cleared on any
 // successful join. Used to decide when credentials are the problem.
 uint32_t nvs_config_wifi_fail_bump(void);

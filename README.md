@@ -1,11 +1,13 @@
 # hms-mm
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.x-blue.svg?logo=espressif)](https://docs.espressif.com/projects/esp-idf/)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v6.1.1-blue.svg?logo=espressif)](https://docs.espressif.com/projects/esp-idf/)
 
 Dual ESP32-C3 proxy bridge for WiFi SD cards and Wellue O2Ring oximeters. The mule connects to your home WiFi and runs an HTTP server. When a client requests a file, the mule forwards the request to the miner over UART. The miner connects to the SD card's WiFi AP or O2Ring via BLE, fetches the data, and streams it back chunk by chunk.
 
-Solves the "two WiFi networks" problem: WiFi SD cards create their own AP, so a single-radio device can't be on both the SD card's network and your home network simultaneously. Two ESP32-C3s, connected by UART, each handle one network. The miner also supports BLE connections to a Wellue O2Ring for oximetry data (SpO2, heart rate, stored session files).
+Solves the "two WiFi networks" problem: WiFi SD cards create their own AP, so a single-radio device can't be on both the SD card's network and your home network simultaneously. Two ESP32-C3s, connected by UART, each handle one network. The miner also supports BLE connections to a Wellue O2Ring or O2Ring-S for oximetry data (SpO2, heart rate, stored session files).
+
+For a ResMed AirSense 11 there is no card to read: in **AirSense 11 mode** the miner talks to the machine over its own Bluetooth link, and the mule streams the night to your hms-cpap as it happens.
 
 ## What to use it with
 
@@ -17,6 +19,9 @@ point `EZSHARE_BASE_URL` at the mule.
 
 Anything that can speak HTTP works too — the mule answers `/dir` and
 `/download` the way the card itself would.
+
+With an AirSense 11 the direction flips: the mule connects to hms-cpap (5.8.0
+or newer) and pushes the stream to it. See [AirSense 11 mode](#airsense-11-mode).
 
 ## The device page
 
@@ -58,7 +63,47 @@ WiFi SD Card AP       UART, newline JSON       Home Network
    `chunk_ack`
 6. Mule refuses to finalise the response unless the byte count matches the
    length the card promised
-7. Miner disconnects from the ezShare WiFi after an idle timeout (5 min)
+
+The miner joins the ezShare WiFi at boot and holds it, retrying in the
+background if it drops; a request never waits for a join.
+
+## AirSense 11 mode
+
+An AirSense 11 is read over Bluetooth, so the miner needs no card and joins no
+WiFi in this mode. The mule still serves its device page and API on your
+network.
+
+```
+AirSense 11   BLE    Miner   UART: as11_*    Mule   ws://   hms-cpap
+(therapy)  ------->         ------------->         ------>  :8894
+                     one CDS1 block a       10 s blocks,
+                     second                 held until acked
+```
+
+1. Turn on **AirSense 11 mode** on the device page, or
+   `POST /api/config {"as11_enabled":true}`. The miner restarts into it.
+2. Give the mule your hms-cpap: `POST /api/config
+   {"hms_url":"192.168.1.10","hms_port":8894}`. The address is an IP or
+   hostname only, no scheme or path; 8894 is hms-cpap's `sleep_bridge.port`.
+3. Pair from hms-cpap. It sends the pairing request through the mule; the
+   machine shows a code, which goes back through hms-cpap. Type it right away:
+   the machine's window is under a minute.
+
+From then on the miner looks for the machine and, while it is in therapy,
+hands the mule one second of the stream at a time. The mule merges the seconds
+into 10 s blocks and sends them to hms-cpap, holding up to 40 KB (about five
+minutes) of blocks hms-cpap has not acknowledged and sending them again on
+reconnect. An O2Ring, if you use one, is read every 30 s during therapy and
+goes into the same blocks. The spool download and forgetting the machine are
+also commands from hms-cpap.
+
+Neither board gives up: a machine that is not advertising (off, out of range,
+or held by another phone) is looked for again after 30 s, 60, 120, 240, then
+every 5 min while the mode is on. hms-cpap that cannot be reached is retried
+from 10 s, backing off to every 5 min.
+
+The protocol on the hms-cpap side is in hms-cpap's
+[`docs/MULE_LOCAL_STREAM.md`](https://github.com/hms-homelab/hms-cpap/blob/master/docs/MULE_LOCAL_STREAM.md).
 
 ## Install
 
@@ -91,11 +136,17 @@ esptool.py --chip esp32c3 write_flash 0x0 miner-<version>-merged.bin
 
 ### 1. Install ESP-IDF
 
-Requires [ESP-IDF v5.x](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/get-started/).
+Requires [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/get-started/).
+5.x no longer builds it.
 
 ```bash
-. ~/esp/esp-idf/export.sh
+. ~/esp/esp-idf-v6.1.1/export.sh
 ```
+
+If another ESP-IDF is already in your shell, `export.sh` keeps that
+`IDF_PATH` and its Python environment. Open a fresh shell, or set
+`IDF_PATH` to the 6.1.1 tree before sourcing it, and check with
+`idf.py --version`.
 
 ### 2. Wire UART
 
@@ -222,7 +273,7 @@ switch, recent logs and the maintenance actions.
 | `/api/logs?n=120` | GET | Recent log lines as plain text. `n` tails the last N lines. |
 | `/api/reboot` | POST | Restart. Body `{"target":"mule"\|"miner"\|"both"}`, default `mule`. Config is kept. |
 | `/api/reset` | POST | Forget the home WiFi and return to the setup portal. Resets the miner too. The ezShare credentials and the serial are kept. |
-| `/api/config` | POST | `{"wifi_ssid","wifi_pass","ez_ssid","ez_pass"}` to write credentials, or `{"o2_enabled":bool}` on its own to toggle the O2 Ring without touching anything else. |
+| `/api/config` | POST | `{"wifi_ssid","wifi_pass","ez_ssid","ez_pass"}` to write credentials, or `{"o2_enabled":bool}` on its own to toggle the O2 Ring without touching anything else. `{"hms_url","hms_port"}` sets where the AirSense 11 stream goes, and `{"as11_enabled":bool}` switches the miner in or out of AirSense 11 mode (it restarts; the mule does not). |
 
 ### Firmware update
 
@@ -257,8 +308,16 @@ and how you stop one.
 {"serial":"MM-4F2A","fw":"2026.0.6","miner_fw":"2026.0.6","state":"proxy",
  "wifi":true,"uptime":"01:23:45","rssi":-58,"free_heap":54321,
  "largest_block":18000,"min_free":41000,"o2_enabled":false,
+ "as11":{"mode":false,"streaming":false,"hms_url":"","hms_port":8894,
+         "connected":false,"blocks_sent":0,"blocks_acked":0,"blocks_held":0,
+         "seconds_dropped":0},
  "ezshare":{"assoc":false,"rssi":0,"reason":201,"age_s":42}}
 ```
+
+`as11` is the [AirSense 11 mode](#airsense-11-mode): `mode` is the miner's
+mode, `streaming` that the machine is in therapy and sending, `connected` that
+hms-cpap took the mule's hello, and `blocks_held` the blocks waiting for
+hms-cpap's acknowledgement.
 
 `fw` and `miner_fw` can legitimately differ: the two boards version
 independently. `largest_block` is the largest contiguous free block and matters
@@ -281,6 +340,8 @@ Accept-Ranges: bytes
 ### O2Ring Oximetry (BLE)
 
 The miner connects to a Wellue O2Ring via BLE. The ring must be in standby mode (off-wrist) for file operations. Live readings require the ring to be on-finger and recording.
+
+The **O2Ring-S** (T8520, advertising as `S8-AW` or `T8520`) speaks a different protocol and works through the same routes. Its files are `<YYYYMMDDhhmmss>.o2s` instead of `.vld`, and a download that loses the link resumes where it stopped.
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
@@ -306,7 +367,7 @@ The miner connects to a Wellue O2Ring via BLE. The ring must be in standby mode 
 
 **`/o2ring/files?name=...` response:** Binary `.vld` file download (`application/octet-stream`). Typical size: 30-50 KB per 8-hour session. Download time: ~15-30 seconds over BLE.
 
-WiFi and BLE share the ESP32-C3 radio, so they run sequentially — the miner disconnects from ezShare WiFi before starting BLE operations, and reconnects on demand for the next SD card request.
+WiFi and BLE share the ESP32-C3 radio. The ring's link is held beside the ezShare link, and the miner drops the ring's stack before every card transfer and after three minutes without a ring request, so the card always has the heap it needs.
 
 ## UART Protocol
 
@@ -328,10 +389,18 @@ serial monitor. Both boards must run the same baud (`UART_BAUD_RATE`).
 | `o2ring_req` | mule -> miner | `status`, `files`, `live` or `download` |
 | `o2ring_status` / `o2ring_files` / `o2ring_live` | miner -> mule | Replies to the above; downloads reuse `proxy_meta` + `proxy_chunk` |
 | `ota_begin` / `ota_chunk` / `ota_finish` | mule -> miner | Firmware image, acknowledged per chunk |
+| `set_config {as11_enabled}` | mule -> miner | AirSense 11 mode on or off; the miner restarts into it |
+| `as11_req` | mule -> miner | `op`: `state`, `pair_start`, `pair_confirm` (with `code`), `pair_cancel`, `download` (`spool`, `from`) or `forget` (`keys`) |
+| `as11_resp` | miner -> mule | The answer to an `as11_req`: `req_id`, `op`, `ok`, `rc`, `result`, `error` |
+| `as11_state` | miner -> mule | Mode, pairing and stream state, on a change and when asked |
+| `as11_second` | miner -> mule | One second of the stream as a base64 CDS1 block, unasked |
+| `as11_event` | miner -> mule | An event the machine scored, unasked |
+| `as11_data` | miner -> mule | A spool download's bytes, in order, with `seq`, a CRC32 `c` and `last` |
 
 Every frame carries the `id` of the request it belongs to; frames for another
 `id` are ignored. The exact field names are in `mule/main/file_server.c` and
-`miner/main/scanner_task.c`.
+`miner/main/scanner_task.c`, and for the `as11_*` frames in
+`miner/main/as11_task.h` and `mule/main/hms_link.c`.
 
 ## Credential Priority
 
@@ -346,16 +415,28 @@ NVS credentials override compile-time defaults.
 
 ```
 hms-mm/
-  miner/                    # ESP32-C3 #1 (connects to SD card WiFi + O2Ring BLE)
+  miner/                    # ESP32-C3 #1 (SD card WiFi, or the AirSense 11 over BLE; O2Ring BLE)
     main/
       main.c                # Boot, init, status loop
-      scanner_task.c/h      # UART handler: proxy_req, o2ring_req, set_config
+      scanner_task.c/h      # UART handler: proxy_req, o2ring_req, as11_req, set_config
       uart_handler.c/h      # UART JSON TX/RX
-      wifi_manager.c/h      # WiFi STA (connects to SD card AP on demand)
+      wifi_manager.c/h      # WiFi STA (joins the SD card AP and holds it)
       ezshare_client.c/h    # HTTP client for SD card with chunked streaming callback
-      o2ring_ble.c/h        # Wellue O2Ring BLE GATT client (Viatom protocol)
+      ez_retry.c/h          # The ezShare join retry schedule
+      backoff.c/h           # Exponential retry delay with a ceiling
+      ble_stack.c/h         # One NimBLE stack shared by the ring and the machine
+      o2ring_ble_nimble.c   # O2Ring BLE client (Viatom), and the O2Ring-S (OxyII)
+      oxyii_proto.c/h       # O2Ring-S frames, session and replies (host-tested)
+      as11_task.c/h         # AirSense 11 mode: the stream, pairing, pulls, forget
+      as11_ble.c/h          # AirSense 11 Bluetooth client
+      as11_fig.c/h          # Its framing and session crypto (host-tested)
+      as11_srp.c/h          # SRP-6a pairing
+      as11_stream.c/h       # One second of the stream as a CDS1 block
+      as11_pick.c/h         # Which machine to talk to (host-tested)
+      as11_pull.c/h         # Spool pull pacing (host-tested)
       nvs_config.c/h        # NVS storage for SD card WiFi credentials
       config.h              # Pin assignments, timeouts, defaults
+    test/host/              # Host tests for the pure modules
     partitions.csv
   mule/                     # ESP32-C3 #2 (connects to home WiFi)
     main/
@@ -366,8 +447,14 @@ hms-mm/
       captive_portal.c/h    # AP mode WiFi setup with DNS hijack
       serial_config.c/h     # USB provisioning listener, for the web flasher
       file_server.c/h       # HTTP proxy server + O2Ring endpoints
-      nvs_config.c/h        # NVS storage for WiFi + SD card credentials
+      control_server.c/h    # Device page and /api/*
+      miner_link.c/h        # Control exchanges with the miner (version, mode, reboot)
+      hms_link.c/h          # AirSense 11 stream to hms-cpap over ws://
+      as11_block.c/h        # Merges one-second CDS1 blocks into 10 s blocks (host-tested)
+      backoff.c/h           # Exponential retry delay with a ceiling
+      nvs_config.c/h        # NVS storage for WiFi + SD card credentials, hms-cpap target
       config.h              # Pin assignments, timeouts, defaults
+    test/host/              # Host test for as11_block
     partitions.csv
   docs/flasher/index.html   # The web flasher page (published to GitHub Pages)
   .github/

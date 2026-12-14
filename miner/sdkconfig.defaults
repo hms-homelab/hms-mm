@@ -12,6 +12,14 @@ CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
+# WiFi buffers for one slow client, the ez Share (IDF defaults
+# 10 / 32 / 32 / 32). Every buffer not reserved is heap the Bluetooth links
+# can use.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=8
+
 # OTA rollback: a newly flashed image boots PENDING_VERIFY and the bootloader
 # reverts to the previous slot unless the app marks itself valid. That is the
 # safety net for the miner in particular, which has no USB-free recovery path
@@ -33,7 +41,8 @@ CONFIG_BT_NIMBLE_PINNED_TO_CORE=0
 # link from there. 8192 fails to allocate once the heap is busy, and NimBLE
 # then reports ready with no host task running.
 CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144
-CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# The ring and the AirSense 11, both links held at once.
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2
 CONFIG_BT_NIMBLE_MAX_BONDS=0
 CONFIG_BT_NIMBLE_MAX_CCCDS=2
 CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=0
@@ -51,7 +60,9 @@ CONFIG_BT_NIMBLE_NVS_PERSIST=n
 # costs 828 B, and the report and duplicate caches are sized for a room with
 # one ring rather than a crowd. Every KB here is headroom the moment the stack
 # comes up beside the held ezShare link.
-CONFIG_BT_CTRL_BLE_MAX_ACT=2
+# 3, not 2. With 2 the ring's connect was refused on the spot
+# (0x207) next to the machine's link plus the ring's scan.
+CONFIG_BT_CTRL_BLE_MAX_ACT=3
 CONFIG_BT_CTRL_BLE_ADV_REPORT_FLOW_CTRL_NUM=50
 CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE=20
 CONFIG_BT_CTRL_ADV_DUP_FILT_MAX=10

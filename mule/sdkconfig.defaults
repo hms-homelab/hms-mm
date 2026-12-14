@@ -34,5 +34,25 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 # part-way once WiFi RX churn and flash writes have fragmented the heap.
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=n
 
+# The out record is 2048, not 4096 (a resident 2 KB saved). The
+# mule sends no client certificate and only small requests, so nothing it
+# writes needs a bigger record; a longer write goes as more than one. The
+# peer's certificate is dropped once verified.
+CONFIG_MBEDTLS_ASYMMETRIC_CONTENT_LEN=y
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048
+CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
+
+# WiFi buffers for a LAN API and one stream, not a router's load
+# (IDF defaults 10 / 32 / 32).
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+
+# A failed socket is closed with a reset (SO_LINGER 0), so lwIP
+# frees its queued send data at once instead of holding it (~5 KB) until the
+# retransmissions give up.
+CONFIG_LWIP_SO_LINGER=y
+
 # Phone browsers send enough headers on a form POST to blow the 512 default.
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
